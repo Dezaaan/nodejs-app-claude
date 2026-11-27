@@ -9,6 +9,7 @@ export type AppConfig = {
   database: {
     url: string;
     poolMax: number;
+    statementTimeoutMs: number;
   };
   redis: {
     url: string;
@@ -40,6 +41,7 @@ export const createConfig = (env: Env): AppConfig => ({
   database: {
     url: env.DATABASE_URL,
     poolMax: env.DATABASE_POOL_MAX,
+    statementTimeoutMs: env.DATABASE_STATEMENT_TIMEOUT_MS,
   },
   redis: {
     url: env.REDIS_URL,
