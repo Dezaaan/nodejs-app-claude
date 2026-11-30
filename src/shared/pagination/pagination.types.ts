@@ -12,6 +12,15 @@ export type OffsetPaginationMeta = {
   nextCursor: string | null;
 };
 
+// Page-number pagination of filtered results (search, title): no total.
+// Matching text costs PostgreSQL more to plan than to run, so a count would
+// double the cost of every search. A next page exists when nextCursor is set.
+export type UncountedPaginationMeta = {
+  page: number;
+  pageSize: number;
+  nextCursor: string | null;
+};
+
 // Cursor pagination: every page costs the same however deep it is, but
 // there is no total and no jumping to page N.
 export type CursorPaginationMeta = {
@@ -21,5 +30,6 @@ export type CursorPaginationMeta = {
 
 export type PaginatedResult<T> = {
   items: T[];
-  pagination: OffsetPaginationMeta | CursorPaginationMeta;
+  pagination:
+    OffsetPaginationMeta | UncountedPaginationMeta | CursorPaginationMeta;
 };

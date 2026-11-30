@@ -142,7 +142,12 @@ describe("Notes API", () => {
         `/api/v1/notes?pageSize=2&cursor=${encodeURIComponent(first.body.pagination.nextCursor)}`,
       );
 
-      expect(first.body.pagination.totalItems).toBe(3);
+      // Search results aren't counted.
+      expect(first.body.pagination).toEqual({
+        page: 1,
+        pageSize: 2,
+        nextCursor: expect.any(String),
+      });
       expect(second.body.items).toHaveLength(1);
       expect(second.body.items[0].content).toBe("budget");
       expect(second.body.pagination.nextCursor).toBeNull();

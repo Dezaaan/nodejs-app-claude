@@ -11,6 +11,14 @@ import { cursorAfter } from "./notes.cursor.js";
 // exact count took 47 ms, and 590 ms with a search.
 export const MAX_COUNTED_NOTES = 1_000;
 
+// Filtered results (search, title) aren't counted at all. PostgreSQL spends
+// about 1.3 ms planning a text match and 0.1 ms running it, so a count query
+// next to the page query doubled the cost of every search. For a heavy user
+// searching a common word, the count also had to find every match before it
+// could stop, while the page stops after pageSize + 1.
+const isFiltered = (filters: NotesFilters) =>
+  filters.search !== undefined || filters.title !== undefined;
+
 // Every method acts on behalf of one user. Another user's note is reported as
 // not found, so its existence isn't revealed.
 export type NotesService = {
@@ -64,6 +72,22 @@ export const createNotesService = ({
       return {
         items,
         pagination: { pageSize, nextCursor: nextCursorFor(items, hasMore) },
+      };
+    }
+
+    if (isFiltered(filters)) {
+      const { items, hasMore } = await notesRepository.findMany(
+        userId,
+        options,
+      );
+
+      return {
+        items,
+        pagination: {
+          page: position.page,
+          pageSize,
+          nextCursor: nextCursorFor(items, hasMore),
+        },
       };
     }
 

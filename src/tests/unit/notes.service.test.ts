@@ -53,7 +53,6 @@ describe("NotesService", () => {
       pageSize: 20,
       sortBy: "createdAt",
       sortOrder: "desc",
-      search: "first",
       position: { kind: "page", page: 1 },
     };
 
@@ -76,21 +75,61 @@ describe("NotesService", () => {
     );
     expect(repository.countMany).toHaveBeenCalledExactlyOnceWith(
       USER_ID,
-      { search: "first" },
+      {},
       MAX_COUNTED_NOTES + 1,
     );
 
     // The cursor continues right after the page's last note, with the same
-    // sort and search.
+    // sort.
     const { nextCursor } = result.pagination;
     expect(decodeNotesCursor(nextCursor!)).toEqual({
       sortBy: "createdAt",
       sortOrder: "desc",
-      search: "first",
       value: notes[0]!.createdAt.toISOString(),
       id: NOTE_ID,
     });
   });
+
+  it.each([{ search: "first" }, { title: "first" }])(
+    "doesn't count filtered results (%o)",
+    async (filters) => {
+      const { repository, service } = createService();
+      const createdAt = new Date();
+
+      vi.mocked(repository.findMany).mockResolvedValue({
+        items: [
+          {
+            id: NOTE_ID,
+            userId: USER_ID,
+            title: "First note",
+            content: "Content",
+            createdAt,
+            updatedAt: createdAt,
+          },
+        ],
+        hasMore: true,
+      });
+
+      const result = await service.getNotes(USER_ID, {
+        pageSize: 20,
+        sortBy: "createdAt",
+        sortOrder: "desc",
+        ...filters,
+        position: { kind: "page", page: 2 },
+      });
+
+      expect(result.pagination).toEqual({
+        page: 2,
+        pageSize: 20,
+        nextCursor: expect.any(String),
+      });
+      expect(repository.countMany).not.toHaveBeenCalled();
+      // The cursor keeps the filter.
+      expect(decodeNotesCursor(result.pagination.nextCursor!)).toMatchObject(
+        filters,
+      );
+    },
+  );
 
   it("caps the total when there are more notes than it counts", async () => {
     const { repository, service } = createService();
