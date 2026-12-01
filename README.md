@@ -47,6 +47,7 @@ To browse the database, run `docker compose up -d adminer` and open http://local
 There are two ways to page through notes:
 
 - **Page numbers:** `?page=3`. Good for a numbered pager. The total is counted only up to 1,000 notes: above that, `totalItems` is 1,000 and `totalItemsCapped` is `true`, so show "1,000+". Pages deep into a large list get slower, because the database still reads every earlier note.
+- **Page numbers with `search` or `title`:** the same, but without `totalItems`, `totalPages` and `totalItemsCapped`. Matching text is expensive enough that counting the matches doubled the cost of every search. Show "Next" while `nextCursor` isn't `null`; on page 1 with no `nextCursor`, the items are all the matches.
 - **Cursors:** `?cursor=<nextCursor from the previous response>`. Good for "load more" and infinite scroll. Every page is as fast as the first, at any depth, but there is no total and no jumping to page N.
 
 ```jsonc
@@ -55,6 +56,9 @@ There are two ways to page through notes:
   "page": 1, "pageSize": 20, "totalItems": 1000, "totalPages": 50,
   "totalItemsCapped": true, "nextCursor": "eyJzb3J0Qnki..."
 }
+
+// GET /api/v1/notes?pageSize=20&search=budget
+"pagination": { "page": 1, "pageSize": 20, "nextCursor": "eyJzb3J0Qnki..." }
 
 // GET /api/v1/notes?pageSize=20&cursor=eyJzb3J0Qnki...
 "pagination": { "pageSize": 20, "nextCursor": "eyJzb3J0Qnki..." }
