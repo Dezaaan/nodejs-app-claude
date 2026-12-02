@@ -14,14 +14,16 @@ The API is served under `/api/v1`. Users sign up and log in, and each user can o
 ```bash
 npm install
 cp .env.example .env   # then set JWT_SECRET to a random value
-docker compose up -d postgres redis
-npm run db:migrate
 npm run dev
 ```
 
-The app listens on the `PORT` set in `.env`.
+`npm run dev` starts PostgreSQL, Redis and Adminer in Docker, waits until they accept connections, applies any new migrations and starts the API with reload. The app listens on the `PORT` set in `.env`.
 
-To browse the database, run `docker compose up -d adminer` and open http://localhost:8080. Log in as `postgres` / `postgres` with the system set to PostgreSQL, the server set to `postgres` and the database set to `nodejs_app_claude`.
+Stopping the API with Ctrl+C leaves the containers running, so the next start is quick. `npm run services:down` stops them; the database is kept.
+
+Docker must work without `sudo`: your user needs to be in the `docker` group, and `DOCKER_HOST` must not point at a socket that isn't running.
+
+To browse the database, open http://localhost:8080. Log in as `postgres` / `postgres` with the system set to PostgreSQL, the server set to `postgres` and the database set to `nodejs_app_claude`.
 
 ## API
 
@@ -216,26 +218,30 @@ The test signs access tokens for 5,000 random users itself instead of logging th
 `docker-compose.yml` can run the API as several containers behind nginx, against the load-test database. They read `.env.load`, so run `npm run load:setup` first.
 
 ```bash
-docker compose --profile scaling up -d --build --scale api=4
+npm run scaling:up     # build and start 4 copies and nginx
 npm run load:run -- --scenario mixed --rate 8000 --connections 400 --url http://localhost:3200
+npm run scaling:down   # stop them
 
 docker compose --profile scaling up -d --scale api=2 api   # change the number of copies
-docker compose --profile scaling stop api nginx            # stop them
 ```
 
 nginx sends each request to the copy with the fewest requests in progress and notices new or removed copies within 5 seconds. Each copy opens up to `DATABASE_POOL_MAX` (20) database connections, so keep copies × 20 below PostgreSQL's `max_connections` (200).
 
 ## Scripts
 
-| Script                                       | Description               |
-| -------------------------------------------- | ------------------------- |
-| `npm run dev`                                | Start with reload         |
-| `npm run build` / `npm start`                | Compile and run the build |
-| `npm run lint` / `npm run format:check`      | Check code quality        |
-| `npm run typecheck`                          | Check types               |
-| `npm run db:create-migration <name>`         | Create a migration        |
-| `npm run db:migrate` / `npm run db:rollback` | Apply or undo a migration |
-| `npm run user:set-role -- <email> <role>`    | Change a user's role      |
+| Script                                          | Description                                         |
+| ----------------------------------------------- | --------------------------------------------------- |
+| `npm run dev`                                   | Start the containers, migrate and start with reload |
+| `npm run dev:api`                               | Start with reload only                              |
+| `npm run services:up` / `npm run services:down` | Start or stop the containers                        |
+| `npm run services:logs`                         | Follow the container logs                           |
+| `npm run scaling:up` / `npm run scaling:down`   | Start or stop 4 API copies behind nginx             |
+| `npm run build` / `npm start`                   | Compile and run the build                           |
+| `npm run lint` / `npm run format:check`         | Check code quality                                  |
+| `npm run typecheck`                             | Check types                                         |
+| `npm run db:create-migration <name>`            | Create a migration                                  |
+| `npm run db:migrate` / `npm run db:rollback`    | Apply or undo a migration                           |
+| `npm run user:set-role -- <email> <role>`       | Change a user's role                                |
 
 ## Project structure
 
