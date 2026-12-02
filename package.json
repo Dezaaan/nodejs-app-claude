@@ -9,7 +9,8 @@
     "db:migrate": "node-pg-migrate --envPath=.env up -m database/migrations",
     "db:migrate:test": "node --env-file=.env.test ./node_modules/node-pg-migrate/bin/node-pg-migrate up -m database/migrations",
     "db:rollback": "node-pg-migrate --envPath=.env down -m database/migrations",
-    "dev": "tsx watch src/index.ts",
+    "dev": "npm run services:up && npm run db:migrate && npm run dev:api",
+    "dev:api": "tsx watch src/index.ts",
     "format": "prettier . --write",
     "format:check": "prettier . --check",
     "lint": "eslint .",
@@ -25,7 +26,12 @@
     "load:setup": "tsx load-testing/setup.ts",
     "load:seed": "tsx load-testing/seed.ts",
     "load:start": "npm run build && node --env-file=.env.load dist/index.js",
-    "load:run": "tsx load-testing/run.ts"
+    "load:run": "tsx load-testing/run.ts",
+    "services:up": "docker compose up -d --wait",
+    "services:down": "docker compose --profile scaling down",
+    "services:logs": "docker compose --profile scaling logs -f --tail 100",
+    "scaling:up": "docker compose --profile scaling up -d --build --wait --scale api=4",
+    "scaling:down": "docker compose --profile scaling stop api nginx"
   },
   "dependencies": {
     "argon2": "^0.45.2",

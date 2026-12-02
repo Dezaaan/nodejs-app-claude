@@ -34,6 +34,17 @@ services:
       - "5432:5432"
     volumes:
       - nodejs_postgres_data:/var/lib/postgresql/data
+    # Lets "docker compose up --wait" return only once the database accepts
+    # connections. It checks over TCP because during the first start the
+    # image runs a temporary server on the Unix socket only.
+    healthcheck:
+      # A plain string runs in a shell, like ["CMD-SHELL", "..."].
+      test: pg_isready -h 127.0.0.1 -U postgres -d nodejs_app_claude
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 60s
+      start_interval: 1s
 
   # Shared state for every API copy: rate limit counters now, cache later.
   # Nothing here is the source of truth, so it is not saved to disk, and when
@@ -53,6 +64,13 @@ services:
       - "no"
     ports:
       - "127.0.0.1:6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+      start_interval: 1s
 
   # The API scaled out behind a load balancer, against the load-test
   # database. Started only with the "scaling" profile:
