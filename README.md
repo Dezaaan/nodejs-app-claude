@@ -23,6 +23,8 @@ Stopping them with Ctrl+C leaves the containers running, so the next start is qu
 
 Docker must work without `sudo`: your user needs to be in the `docker` group, and `DOCKER_HOST` must not point at a socket that isn't running.
 
+To fill the empty development database, run `npm run db:seed`: it registers `demo@example.com` (password `demo-password`) with 20,000 notes, including some with quotes, line breaks, emoji and formula-like text. `--notes 60000` makes a heavier user, and `--email you@example.com` adds notes to an existing account. Running it again adds more.
+
 To browse the database, open http://localhost:8080. Log in as `postgres` / `postgres` with the system set to PostgreSQL, the server set to `postgres` and the database set to `nodejs_app_claude`.
 
 ## API
@@ -288,6 +290,7 @@ nginx sends each request to the copy with the fewest requests in progress and no
 | `npm run typecheck`                             | Check types                                         |
 | `npm run db:create-migration <name>`            | Create a migration                                  |
 | `npm run db:migrate` / `npm run db:rollback`    | Apply or undo a migration                           |
+| `npm run db:seed`                               | Add a demo user with 20,000 notes (development)     |
 | `npm run user:set-role -- <email> <role>`       | Change a user's role                                |
 
 ## Project structure
