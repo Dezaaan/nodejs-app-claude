@@ -17,9 +17,9 @@ cp .env.example .env   # then set JWT_SECRET to a random value
 npm run dev
 ```
 
-`npm run dev` starts PostgreSQL, Redis and Adminer in Docker, waits until they accept connections, applies any new migrations and starts the API with reload. The app listens on the `PORT` set in `.env`.
+`npm run dev` starts PostgreSQL, both Redis instances and Adminer in Docker, waits until they accept connections, applies any new migrations, and starts the API and the background worker with reload (their logs are prefixed `[api]` and `[worker]`). The app listens on the `PORT` set in `.env`.
 
-Stopping the API with Ctrl+C leaves the containers running, so the next start is quick. `npm run services:down` stops them; the database is kept.
+Stopping them with Ctrl+C leaves the containers running, so the next start is quick. `npm run services:down` stops them; the database is kept.
 
 Docker must work without `sudo`: your user needs to be in the `docker` group, and `DOCKER_HOST` must not point at a socket that isn't running.
 
@@ -27,20 +27,25 @@ To browse the database, open http://localhost:8080. Log in as `postgres` / `post
 
 ## API
 
-| Method   | Path                    | Description                                      |
-| -------- | ----------------------- | ------------------------------------------------ |
-| `GET`    | `/health`               | The process is running                           |
-| `GET`    | `/ready`                | The database is reachable (and whether Redis is) |
-| `POST`   | `/api/v1/auth/register` | Create an account and start a session            |
-| `POST`   | `/api/v1/auth/login`    | Start a session                                  |
-| `POST`   | `/api/v1/auth/refresh`  | Get a new access token                           |
-| `POST`   | `/api/v1/auth/logout`   | End the current session                          |
-| `GET`    | `/api/v1/auth/me`       | Get the logged-in user                           |
-| `GET`    | `/api/v1/notes`         | List, search and paginate                        |
-| `GET`    | `/api/v1/notes/:id`     | Get one note                                     |
-| `POST`   | `/api/v1/notes`         | Create a note                                    |
-| `PATCH`  | `/api/v1/notes/:id`     | Update a title and/or content                    |
-| `DELETE` | `/api/v1/notes/:id`     | Delete a note                                    |
+| Method   | Path                                           | Description                                                   |
+| -------- | ---------------------------------------------- | ------------------------------------------------------------- |
+| `GET`    | `/health`                                      | The process is running                                        |
+| `GET`    | `/ready`                                       | The database is reachable (and whether Redis is)              |
+| `POST`   | `/api/v1/auth/register`                        | Create an account and start a session                         |
+| `POST`   | `/api/v1/auth/login`                           | Start a session                                               |
+| `POST`   | `/api/v1/auth/refresh`                         | Get a new access token                                        |
+| `POST`   | `/api/v1/auth/logout`                          | End the current session                                       |
+| `GET`    | `/api/v1/auth/me`                              | Get the logged-in user                                        |
+| `GET`    | `/api/v1/notes`                                | List, search and paginate                                     |
+| `GET`    | `/api/v1/notes/:id`                            | Get one note                                                  |
+| `POST`   | `/api/v1/notes`                                | Create a note                                                 |
+| `PATCH`  | `/api/v1/notes/:id`                            | Update a title and/or content                                 |
+| `DELETE` | `/api/v1/notes/:id`                            | Delete a note                                                 |
+| `POST`   | `/api/v1/notes/exports`                        | Start exporting all notes (`{ "format": "csv" }` or `"json"`) |
+| `GET`    | `/api/v1/notes/exports`                        | Exports in progress and recent ones                           |
+| `GET`    | `/api/v1/notes/exports/:id`                    | One export's status and progress                              |
+| `POST`   | `/api/v1/notes/exports/:id/download-link`      | A short-lived link to the finished file                       |
+| `GET`    | `/api/v1/export-files/:id?expires=&signature=` | The file itself; the signed link is the permission            |
 
 `GET /api/v1/notes` accepts `pageSize` (up to 100, default 20), `search` (title or content), `title`, `sortBy` (`createdAt`, `updatedAt` or `title`; default `createdAt`) and `sortOrder` (`asc` or `desc`; default `desc`).
 
@@ -75,6 +80,40 @@ Errors are returned as JSON:
 ```json
 { "error": { "code": "NOT_FOUND", "message": "Note not found" } }
 ```
+
+### Exports
+
+An export runs in the background, so a user with 100,000 notes doesn't keep a request open and the API copies stay free for other requests:
+
+1. `POST /api/v1/notes/exports` records the export and queues a job, then answers `202` with the export (`status: "queued"`).
+2. The worker (`src/worker.ts`, a separate process) reads the notes 1,000 at a time with keyset pagination, writes each batch straight to the file and records progress after each batch. Memory use stays flat whatever the export's size.
+3. The client polls `GET /api/v1/notes/exports/:id` and shows `exportedNotes` out of `totalNotes`. `status` becomes `completed` (or `failed`, after 3 attempts).
+4. `POST /api/v1/notes/exports/:id/download-link` returns `{ url, expiresAt }`: a link valid for 5 minutes that needs no access token, so the browser can download the file itself and show its progress.
+
+```jsonc
+// GET /api/v1/notes/exports/3f2b8c1e-...
+{
+  "id": "3f2b8c1e-...",
+  "format": "csv",
+  "status": "running",
+  "totalNotes": 58941,
+  "exportedNotes": 12000,
+  "fileName": "notes-2026-12-02.csv",
+  "fileSize": null,
+  "createdAt": "...",
+  "completedAt": null,
+  "expiresAt": null,
+}
+```
+
+- **One at a time:** a user with an export in progress gets `409 EXPORT_IN_PROGRESS`. The database enforces this, so two requests at the same moment can't both start one.
+- **Kept for a day:** finished and failed exports are deleted after 24 hours (`EXPORT_EXPIRED`, 410, after that). The worker's cleanup also fails exports whose worker died without the queue noticing.
+- **Errors:** `EXPORT_NOT_READY` (409) for a link to an unfinished export, `INVALID_DOWNLOAD_LINK` (403) for a changed or expired link, `SERVICE_UNAVAILABLE` (503) when the queue can't be reached.
+- **CSV:** UTF-8 with a byte order mark (so Excel reads accents correctly) and RFC 4180 quoting. A cell starting with `=`, `+`, `-`, `@` or a tab gets a leading `'`, so a note can't run as a formula when the file is opened in a spreadsheet. The JSON export keeps the text exactly as written.
+- **Consistency:** notes created or edited during the export may or may not be included, but none is skipped or repeated.
+- **Speed:** a user with 58,941 notes took 0.45 s (about 130,000 notes a second) with the notes in PostgreSQL's cache, and 7.4 s reading them from disk. The worker's memory peaked about 40 MB above idle in both cases.
+
+Files are stored in `EXPORTS_DIR`. Every API copy and worker must share that directory, since any copy may serve a download. On several machines, replace `createLocalFileStorage` with an S3 implementation of the same `FileStorage` type.
 
 ## Authentication
 
@@ -122,23 +161,26 @@ The frontend should use `permissions` only to show or hide actions. Check permis
 
 ## Configuration
 
-| Variable                        | Required | Default       | Description                                                             |
-| ------------------------------- | -------- | ------------- | ----------------------------------------------------------------------- |
-| `DATABASE_URL`                  | Yes      |               | PostgreSQL connection string                                            |
-| `REDIS_URL`                     | Yes      |               | Redis connection string, ending in a database number such as `/0`       |
-| `CLIENT_ORIGIN`                 | Yes      |               | Frontend origin, allowed by CORS and the auth routes                    |
-| `JWT_SECRET`                    | Yes      |               | Access token signing key, at least 32 characters                        |
-| `ACCESS_TOKEN_TTL_SECONDS`      | No       | `900`         | Access token lifetime                                                   |
-| `REFRESH_TOKEN_TTL_DAYS`        | No       | `30`          | Refresh token lifetime                                                  |
-| `COOKIE_SECURE`                 | No       | `true`        | Set to `false` only for local HTTP development in browsers that need it |
-| `NODE_ENV`                      | No       | `development` | `development`, `test` or `production`                                   |
-| `PORT`                          | No       | `4000`        | HTTP port                                                               |
-| `TRUST_PROXY_HOPS`              | No       | `0`           | Number of reverse proxies in front of the app                           |
-| `LOG_LEVEL`                     | No       | `info`        | `debug`, `info`, `warn`, `error` or `silent`                            |
-| `DATABASE_POOL_MAX`             | No       | `10`          | Database connections per app process                                    |
-| `DATABASE_STATEMENT_TIMEOUT_MS` | No       | `5000`        | PostgreSQL cancels queries that run longer                              |
-| `RATE_LIMIT_API_PER_MINUTE`     | No       | `100`         | Requests per minute per IP on `/api/v1`                                 |
-| `RATE_LIMIT_AUTH_PER_MINUTE`    | No       | `20`          | Requests per minute per IP on `/api/v1/auth`                            |
+| Variable                        | Required | Default           | Description                                                                  |
+| ------------------------------- | -------- | ----------------- | ---------------------------------------------------------------------------- |
+| `DATABASE_URL`                  | Yes      |                   | PostgreSQL connection string                                                 |
+| `REDIS_URL`                     | Yes      |                   | Redis connection string, ending in a database number such as `/0`            |
+| `QUEUE_REDIS_URL`               | Yes      |                   | Redis for background jobs (a separate instance), ending in a database number |
+| `EXPORTS_DIR`                   | No       | `storage/exports` | Where finished exports are stored; shared by every copy and worker           |
+| `EXPORT_WORKER_CONCURRENCY`     | No       | `2`               | Exports one worker process runs at the same time                             |
+| `CLIENT_ORIGIN`                 | Yes      |                   | Frontend origin, allowed by CORS and the auth routes                         |
+| `JWT_SECRET`                    | Yes      |                   | Access token signing key, at least 32 characters                             |
+| `ACCESS_TOKEN_TTL_SECONDS`      | No       | `900`             | Access token lifetime                                                        |
+| `REFRESH_TOKEN_TTL_DAYS`        | No       | `30`              | Refresh token lifetime                                                       |
+| `COOKIE_SECURE`                 | No       | `true`            | Set to `false` only for local HTTP development in browsers that need it      |
+| `NODE_ENV`                      | No       | `development`     | `development`, `test` or `production`                                        |
+| `PORT`                          | No       | `4000`            | HTTP port                                                                    |
+| `TRUST_PROXY_HOPS`              | No       | `0`               | Number of reverse proxies in front of the app                                |
+| `LOG_LEVEL`                     | No       | `info`            | `debug`, `info`, `warn`, `error` or `silent`                                 |
+| `DATABASE_POOL_MAX`             | No       | `10`              | Database connections per app process                                         |
+| `DATABASE_STATEMENT_TIMEOUT_MS` | No       | `5000`            | PostgreSQL cancels queries that run longer                                   |
+| `RATE_LIMIT_API_PER_MINUTE`     | No       | `100`             | Requests per minute per IP on `/api/v1`                                      |
+| `RATE_LIMIT_AUTH_PER_MINUTE`    | No       | `20`              | Requests per minute per IP on `/api/v1/auth`                                 |
 
 When a query hits the statement timeout, or no database connection frees up within 5 seconds, the API answers 503 `SERVICE_UNAVAILABLE` with `Retry-After: 1` instead of 500. A traffic spike then slows clients down instead of tying up the database.
 
@@ -150,19 +192,22 @@ Redis holds state that every copy of the app must share. For now that is the rat
 
 Nothing in Redis is the only copy of anything, so the local container doesn't save to disk and drops the least recently used keys when it reaches 512 MB.
 
+Background jobs use a second Redis, `redis-queue` on port 6380 (`QUEUE_REDIS_URL`). Jobs must never be dropped, so it is set up the opposite way: it saves every write to disk, and when memory is full it refuses new writes instead of evicting keys. Only the job queue lives there. If it is down, starting an export answers 503 and the rest of the API works normally.
+
 The app refuses to start without Redis. If Redis goes down later, requests are let through without rate limits, one error per copy is logged, and the app reconnects by itself. `/ready` reports `"redis": "down"` but stays ready: taking every copy out of the load balancer would turn a Redis outage into a full one.
 
 ## Tests
 
 `npm test` runs the unit tests and needs no database.
 
-The API and integration tests delete data, so they refuse to run unless the database name ends in `_test` and the Redis database number isn't `0`. To set them up, create a database called `nodejs_app_claude_test` and a `.env.test` file:
+The API and integration tests delete data, so they refuse to run unless the database name ends in `_test` and neither Redis database number is `0`. Export files go to a temporary directory. To set them up, create a database called `nodejs_app_claude_test` and a `.env.test` file:
 
 ```bash
 NODE_ENV=test
 PORT=3001
 DATABASE_URL=postgres://postgres:postgres@localhost:5432/nodejs_app_claude_test
 REDIS_URL=redis://localhost:6379/1
+QUEUE_REDIS_URL=redis://localhost:6380/1
 CLIENT_ORIGIN=http://localhost:5173
 LOG_LEVEL=silent
 JWT_SECRET=any-test-secret-that-is-at-least-32-characters
@@ -218,11 +263,12 @@ The test signs access tokens for 5,000 random users itself instead of logging th
 `docker-compose.yml` can run the API as several containers behind nginx, against the load-test database. They read `.env.load`, so run `npm run load:setup` first.
 
 ```bash
-npm run scaling:up     # build and start 4 copies and nginx
+npm run scaling:up     # build and start 4 copies, nginx and an export worker
 npm run load:run -- --scenario mixed --rate 8000 --connections 400 --url http://localhost:3200
 npm run scaling:down   # stop them
 
 docker compose --profile scaling up -d --scale api=2 api   # change the number of copies
+docker compose --profile scaling up -d --scale worker=2 worker
 ```
 
 nginx sends each request to the copy with the fewest requests in progress and notices new or removed copies within 5 seconds. Each copy opens up to `DATABASE_POOL_MAX` (20) database connections, so keep copies × 20 below PostgreSQL's `max_connections` (200).
@@ -232,11 +278,12 @@ nginx sends each request to the copy with the fewest requests in progress and no
 | Script                                          | Description                                         |
 | ----------------------------------------------- | --------------------------------------------------- |
 | `npm run dev`                                   | Start the containers, migrate and start with reload |
-| `npm run dev:api`                               | Start with reload only                              |
+| `npm run dev:api` / `npm run dev:worker`        | Start only the API or only the worker, with reload  |
 | `npm run services:up` / `npm run services:down` | Start or stop the containers                        |
 | `npm run services:logs`                         | Follow the container logs                           |
 | `npm run scaling:up` / `npm run scaling:down`   | Start or stop 4 API copies behind nginx             |
 | `npm run build` / `npm start`                   | Compile and run the build                           |
+| `npm run start:worker`                          | Run the built worker                                |
 | `npm run lint` / `npm run format:check`         | Check code quality                                  |
 | `npm run typecheck`                             | Check types                                         |
 | `npm run db:create-migration <name>`            | Create a migration                                  |
@@ -251,12 +298,14 @@ src/
   config/          Environment validation and app config
   features/auth/   Users, sessions, tokens and the requireAuth middleware
   features/notes/  Routes, controller, service and repository
-  infrastructure/  Logger, database, Redis and request context
+  features/noteExports/  Export jobs: API, worker processor, file formats, cleanup
+  infrastructure/  Logger, database, Redis, job queue, file storage and request context
   routes/          API router
   scripts/         Operator commands, such as changing a user's role
   server/          HTTP server start and graceful shutdown
   shared/          Errors, HTTP helpers, permissions and pagination
   tests/           Unit, integration and API tests
+  worker.ts        Background job worker (a separate process)
 database/migrations/
 nginx/             Load balancer config for the scaled API
 load-testing/      Data generator and load test
