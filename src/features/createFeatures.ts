@@ -1,6 +1,7 @@
 import type { AppConfig } from "../config/config.js";
 import type { Infrastructure } from "../infrastructure/createInfrastructure.js";
 import { createAuthFeature } from "./auth/auth.feature.js";
+import { createNoteExportsFeature } from "./noteExports/noteExports.feature.js";
 import { createNotesFeature } from "./notes/notes.feature.js";
 
 export const createFeatures = (
@@ -18,8 +19,17 @@ export const createFeatures = (
     logger: infrastructure.logger,
   });
 
+  const noteExports = createNoteExportsFeature({
+    database: infrastructure.database,
+    storage: infrastructure.storage,
+    logger: infrastructure.logger,
+    queueUrl: config.queue.url,
+    jwtSecret: config.auth.jwtSecret,
+  });
+
   return {
     auth,
     notes,
+    noteExports,
   };
 };
