@@ -1,3 +1,6 @@
+import { tmpdir } from "node:os";
+import path from "node:path";
+
 import type { AppConfig } from "../../config/config.js";
 import { createConfig } from "../../config/config.js";
 import { createEnv } from "../../config/env.js";
@@ -30,8 +33,22 @@ export const createTestConfig = (): AppConfig => {
     );
   }
 
+  // Tests clear their job queue, so it must not be the development one.
+  const queueDatabase = new URL(config.queue.url).pathname.slice(1);
+
+  if (queueDatabase === "" || queueDatabase === "0") {
+    throw new Error(
+      `Refusing to run tests against queue Redis database "${queueDatabase || "0"}": QUEUE_REDIS_URL must end with another database number, such as /1`,
+    );
+  }
+
   return {
     ...config,
+    // A directory of the test run's own, never the development exports.
+    exports: {
+      ...config.exports,
+      directory: path.join(tmpdir(), `notes-exports-test-${process.pid}`),
+    },
     // Tests send many requests from one IP within a minute.
     rateLimit: {
       apiPerMinute: 10_000,
