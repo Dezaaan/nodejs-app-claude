@@ -18,6 +18,8 @@ COPY package.json ./
 COPY --from=production-dependencies /app/node_modules ./node_modules
 COPY --from=build /app/dist ./dist
 COPY database/migrations ./database/migrations
+# Owned by the app's user, so a volume mounted here is writable.
+RUN mkdir -p storage/exports && chown -R node:node storage
 USER node
 EXPOSE 3000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s \

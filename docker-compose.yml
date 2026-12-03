@@ -111,13 +111,40 @@ services:
       PORT: 3000
       DATABASE_URL: postgres://postgres:postgres@postgres:5432/nodejs_app_claude_load
       REDIS_URL: redis://redis:6379/2
+      QUEUE_REDIS_URL: redis://redis-queue:6379/2
       # nginx is the one proxy in front of the app.
       TRUST_PROXY_HOPS: 1
+    # Shared with the worker: any copy may serve a download.
+    volumes:
+      - nodejs_exports_data:/app/storage/exports
     deploy:
       replicas: 4
     depends_on:
       - postgres
       - redis
+      - redis-queue
+
+  # Runs exports for the API copies above. Scales on its own:
+  #   docker compose --profile scaling up -d --scale worker=2 worker
+  worker:
+    build: .
+    profiles: ["scaling"]
+    command: ["node", "dist/worker.js"]
+    env_file:
+      - path: .env.load
+        required: false
+    environment:
+      DATABASE_URL: postgres://postgres:postgres@postgres:5432/nodejs_app_claude_load
+      REDIS_URL: redis://redis:6379/2
+      QUEUE_REDIS_URL: redis://redis-queue:6379/2
+    volumes:
+      - nodejs_exports_data:/app/storage/exports
+    # The image's check calls the API's /health; the worker serves no HTTP.
+    healthcheck:
+      disable: true
+    depends_on:
+      - postgres
+      - redis-queue
 
   # Spreads requests across the API copies: http://localhost:3200
   nginx:
@@ -145,3 +172,6 @@ services:
 volumes:
   nodejs_postgres_data:
   nodejs_redis_queue_data:
+  # Finished exports for the scaled API and worker. Local development
+  # keeps them in ./storage/exports instead.
+  nodejs_exports_data:
