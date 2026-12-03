@@ -17,6 +17,10 @@ export type AppConfig = {
   queue: {
     url: string;
   };
+  exports: {
+    directory: string;
+    workerConcurrency: number;
+  };
   cors: {
     origin: string;
   };
@@ -51,6 +55,10 @@ export const createConfig = (env: Env): AppConfig => ({
   },
   queue: {
     url: env.QUEUE_REDIS_URL,
+  },
+  exports: {
+    directory: env.EXPORTS_DIR,
+    workerConcurrency: env.EXPORT_WORKER_CONCURRENCY,
   },
   cors: {
     // Normalized (no trailing slash) so it matches the browser's Origin header.

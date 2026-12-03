@@ -8,6 +8,9 @@ dist
 
 coverage
 
+# Exported files written by the worker in development
+/storage/
+
 .DS_Store
 
 load-testing/results

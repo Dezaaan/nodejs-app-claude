@@ -34,6 +34,14 @@ const envSchema = z.object({
       "QUEUE_REDIS_URL must be a Redis connection string",
     ),
 
+  // Where finished exports are stored. Every API copy and worker must see
+  // the same directory (one shared volume), since any copy may serve the
+  // download.
+  EXPORTS_DIR: z.string().min(1).default("storage/exports"),
+
+  // Exports one worker process runs at the same time.
+  EXPORT_WORKER_CONCURRENCY: z.coerce.number().int().positive().default(2),
+
   CLIENT_ORIGIN: z.url(),
 
   TRUST_PROXY_HOPS: z.coerce.number().int().nonnegative().default(0),
