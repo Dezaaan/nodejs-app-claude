@@ -24,6 +24,16 @@ const envSchema = z.object({
       "REDIS_URL must be a Redis connection string",
     ),
 
+  // Background jobs, such as note exports. A separate Redis from REDIS_URL:
+  // jobs must never be evicted, while rate limit counters (and a cache)
+  // may be. Ends in a database number like REDIS_URL.
+  QUEUE_REDIS_URL: z
+    .string()
+    .refine(
+      (value) => value.startsWith("redis://") || value.startsWith("rediss://"),
+      "QUEUE_REDIS_URL must be a Redis connection string",
+    ),
+
   CLIENT_ORIGIN: z.url(),
 
   TRUST_PROXY_HOPS: z.coerce.number().int().nonnegative().default(0),

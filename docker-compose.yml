@@ -72,6 +72,32 @@ services:
       start_period: 10s
       start_interval: 1s
 
+  # Background jobs (BullMQ). Apart from "redis" because jobs must never be
+  # dropped: when memory is full, writes fail instead of evicting keys, and
+  # every write is saved to disk so jobs survive a restart.
+  redis-queue:
+    image: redis:8
+    container_name: nodejs-redis-queue
+    command:
+      - redis-server
+      - --maxmemory-policy
+      - noeviction
+      - --appendonly
+      - "yes"
+      - --appendfsync
+      - everysec
+    ports:
+      - "127.0.0.1:6380:6379"
+    volumes:
+      - nodejs_redis_queue_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+      start_interval: 1s
+
   # The API scaled out behind a load balancer, against the load-test
   # database. Started only with the "scaling" profile:
   #   docker compose --profile scaling up -d --build --scale api=4
@@ -118,3 +144,4 @@ services:
 
 volumes:
   nodejs_postgres_data:
+  nodejs_redis_queue_data:

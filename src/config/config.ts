@@ -14,6 +14,9 @@ export type AppConfig = {
   redis: {
     url: string;
   };
+  queue: {
+    url: string;
+  };
   cors: {
     origin: string;
   };
@@ -45,6 +48,9 @@ export const createConfig = (env: Env): AppConfig => ({
   },
   redis: {
     url: env.REDIS_URL,
+  },
+  queue: {
+    url: env.QUEUE_REDIS_URL,
   },
   cors: {
     // Normalized (no trailing slash) so it matches the browser's Origin header.
